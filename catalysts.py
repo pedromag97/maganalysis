@@ -10,8 +10,9 @@ VALID_KINDS = {"earnings", "regulatory", "deadline"}
 class Catalyst:
     ticker: str
     label: str
-    event_date: date
+    event_date: date | None  # None = pending auto-fetch (earnings only)
     kind: str  # earnings | regulatory | deadline
+    estimated: bool = False
 
 
 def get_conn(path: str = "maganalysis.db") -> sqlite3.Connection:
@@ -26,10 +27,11 @@ def init_db(conn: sqlite3.Connection) -> None:
             id INTEGER PRIMARY KEY,
             ticker TEXT NOT NULL,
             label TEXT NOT NULL,
-            event_date TEXT NOT NULL,
+            event_date TEXT,
             kind TEXT NOT NULL,
             chat_id INTEGER NOT NULL,
-            UNIQUE(ticker, event_date, chat_id)
+            estimated INTEGER NOT NULL DEFAULT 0,
+            UNIQUE(ticker, kind, chat_id)
         )
     """)
     conn.execute("""
@@ -46,9 +48,17 @@ def init_db(conn: sqlite3.Connection) -> None:
 
 def add_catalyst(conn: sqlite3.Connection, c: Catalyst, chat_id: int) -> int:
     cur = conn.execute(
-        "INSERT OR REPLACE INTO catalysts (ticker, label, event_date, kind, chat_id) "
-        "VALUES (?, ?, ?, ?, ?)",
-        (c.ticker.upper(), c.label, c.event_date.isoformat(), c.kind, chat_id),
+        "INSERT OR REPLACE INTO catalysts "
+        "(ticker, label, event_date, kind, chat_id, estimated) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        (
+            c.ticker.upper(),
+            c.label,
+            c.event_date.isoformat() if c.event_date else None,
+            c.kind,
+            chat_id,
+            1 if c.estimated else 0,
+        ),
     )
     conn.commit()
     return cur.lastrowid
@@ -56,8 +66,8 @@ def add_catalyst(conn: sqlite3.Connection, c: Catalyst, chat_id: int) -> int:
 
 def list_catalysts(conn: sqlite3.Connection, chat_id: int):
     return conn.execute(
-        "SELECT id, ticker, label, event_date, kind FROM catalysts "
-        "WHERE chat_id=? ORDER BY event_date",
+        "SELECT id, ticker, label, event_date, kind, estimated FROM catalysts "
+        "WHERE chat_id=? ORDER BY event_date IS NULL, event_date",
         (chat_id,),
     ).fetchall()
 
@@ -68,3 +78,33 @@ def delete_catalyst(conn: sqlite3.Connection, catalyst_id: int, chat_id: int) ->
     )
     conn.commit()
     return cur.rowcount > 0
+
+
+def list_earnings_for_sync(conn: sqlite3.Connection, chat_id: int):
+    """All earnings catalysts for a chat — these are the auto-fetchable ones."""
+    return conn.execute(
+        "SELECT id, ticker, event_date FROM catalysts "
+        "WHERE chat_id=? AND kind='earnings'",
+        (chat_id,),
+    ).fetchall()
+
+
+def update_date(conn: sqlite3.Connection, catalyst_id: int,
+                new_date: date, estimated: bool) -> None:
+    """Set a catalyst's date and clear stale alert records if the date moved."""
+    old = conn.execute(
+        "SELECT event_date FROM catalysts WHERE id=?", (catalyst_id,)
+    ).fetchone()
+    old_date = old[0] if old else None
+    new_iso = new_date.isoformat()
+
+    conn.execute(
+        "UPDATE catalysts SET event_date=?, estimated=? WHERE id=?",
+        (new_iso, 1 if estimated else 0, catalyst_id),
+    )
+    # If the date changed, wipe sent-alert history so the new date alerts fresh.
+    if old_date != new_iso:
+        conn.execute(
+            "DELETE FROM catalyst_alerts_sent WHERE catalyst_id=?", (catalyst_id,)
+        )
+    conn.commit()
