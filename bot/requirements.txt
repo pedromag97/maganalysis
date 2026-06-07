@@ -1,9 +1,0 @@
-# Core (paper + backtest-consistent logic)
-pandas>=2.0
-numpy>=1.24
-requests>=2.28
-
-# Live FTMO execution only (Windows + a running MetaTrader 5 terminal):
-#   pip install MetaTrader5
-# Left commented so the paper bot installs cleanly on any OS.
-# MetaTrader5>=5.0.45
