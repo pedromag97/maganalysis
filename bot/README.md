@@ -36,6 +36,18 @@ to manufacture a return that the market doesn't offer.
   market, auto-pausing actually hurt returns, so alert-only is the better default; in a
   bear market it means you must act on the alert yourself.)
 
+## Status heartbeat
+
+In live/realtime mode the bot sends a **status message to Telegram every 10 minutes**
+(`--heartbeat` seconds, default 600): current equity, overall & daily P&L %, open
+position, kill-switch state, and the last signal. So you always know it's alive and
+what it's doing — even when there are no trades.
+
+Test the heartbeat locally (3 beats, 2s apart, then exits):
+```powershell
+..\.venv-bt\Scripts\python.exe live_bot.py --demo-heartbeat 3 --heartbeat 2 --poll 1
+```
+
 ## FTMO guards (survive first)
 
 - **Daily guard:** stops new trades (and flattens) at −4% on the day — buffer under the
