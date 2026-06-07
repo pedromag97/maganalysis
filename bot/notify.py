@@ -42,9 +42,11 @@ def send(text: str) -> bool:
         print(f"[telegram:disabled] {text}", flush=True)
         return False
     try:
+        # Plain text (no parse_mode): robust against underscores/special chars in
+        # dynamic content like "trend_pullback" that break Telegram Markdown (HTTP 400).
         r = requests.post(
             f"https://api.telegram.org/bot{token}/sendMessage",
-            json={"chat_id": chat_id, "text": text, "parse_mode": "Markdown"},
+            json={"chat_id": chat_id, "text": text.replace("*", "")},
             timeout=10,
         )
         if r.status_code != 200:
