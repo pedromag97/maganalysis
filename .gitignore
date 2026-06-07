@@ -12,8 +12,13 @@ config.ini
 __pycache__/
 *.py[cod]
 .venv/
+.venv-bt/
 venv/
 .pytest_cache/
+
+# Backtest data cache (re-fetchable from Yahoo)
+backtest/*.csv
+backtest/**/*.csv
 
 # IDE / OS
 .vscode/
