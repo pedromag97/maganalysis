@@ -34,6 +34,7 @@ class StrategyConfig:
     allow_short: bool = True
     risk_usd: float = 500.0          # max loss per trade
     killswitch_ma: int = 20          # trades; 0 disables
+    killswitch_band: float = 0.015   # hysteresis: alert only beyond +/-1.5% of the MA
 
 
 @dc.dataclass
@@ -135,6 +136,25 @@ class ShadowTracker:
 
     def allowed(self) -> bool:
         return killswitch_on(self.equity_history, self.cfg)
+
+    def ma(self) -> float:
+        """N-trade moving average of the shadow equity (the kill-switch reference)."""
+        if self.cfg.killswitch_ma <= 0 or len(self.equity_history) < 2:
+            return self.equity_history[-1]
+        window = self.equity_history[-self.cfg.killswitch_ma:]
+        return sum(window) / len(window)
+
+    def health(self, current_state: bool) -> bool:
+        """Hysteresis state machine for the ALERT. Degrade only when equity is more
+        than `band` below the MA; recover only when more than `band` above it."""
+        band = self.cfg.killswitch_band
+        ref = self.ma()
+        eq = self.equity_history[-1]
+        if current_state and eq < ref * (1 - band):
+            return False   # degraded
+        if not current_state and eq > ref * (1 + band):
+            return True    # recovered
+        return current_state
 
 
 def build_order(row, cfg: StrategyConfig) -> Optional[Order]:

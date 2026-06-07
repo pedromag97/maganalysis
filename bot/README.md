@@ -29,10 +29,12 @@ to manufacture a return that the market doesn't offer.
   so `trend_pullback` is the default.
 - **Exit:** fixed bracket — stop at 1×ATR (= $500 risk by sizing), target at 2×ATR (1:2).
 - **Position size:** `risk_usd / stop_distance`, so a stop-out always loses ~$500.
-- **Kill-switch:** pauses new entries when the strategy's own (shadow-tracked) equity
-  falls below its 20-trade moving average; resumes when it recovers. In bear-inclusive
-  tests this cut max drawdown ~15% → ~10% with no return cost. Shadow-tracking avoids
-  the "stuck off" deadlock of a naive equity switch.
+- **Kill-switch (ALERT-ONLY):** the bot tracks its own (shadow-tracked) equity curve and
+  sends you a **Telegram alert** when equity drops below its 20-trade moving average — and
+  again when it recovers. With hysteresis (±1.5% band) so you get ~2-3 alerts/year, not
+  spam. It does **not** pause trading — YOU decide whether to stop the bot. (In a bull
+  market, auto-pausing actually hurt returns, so alert-only is the better default; in a
+  bear market it means you must act on the alert yourself.)
 
 ## FTMO guards (survive first)
 
@@ -47,7 +49,8 @@ to manufacture a return that the market doesn't offer.
 |---|---|
 | `strategy.py` | Pure strategy logic + indicators + `ShadowTracker` kill-switch. Identical to backtest. |
 | `broker.py` | `PaperBroker` (simulation) and `MT5Broker` (live FTMO via MetaTrader 5). |
-| `live_bot.py` | Main loop: bars → indicators → guards/kill-switch → orders. |
+| `live_bot.py` | Main loop: bars → indicators → FTMO guards + kill-switch alert → orders. |
+| `notify.py` | Telegram notifier (alerts only; never blocks trading). |
 
 ## Setup
 
@@ -56,6 +59,17 @@ to manufacture a return that the market doesn't offer.
 python -m venv .venv-bt
 .\.venv-bt\Scripts\python.exe -m pip install -r bot\requirements.txt
 ```
+
+### Telegram alerts (optional but recommended)
+
+The kill-switch and FTMO guards send alerts to your Telegram. Set two env vars:
+
+```powershell
+$env:TELEGRAM_BOT_TOKEN = "your-bot-token"   # from @BotFather
+$env:TELEGRAM_CHAT_ID   = "your-chat-id"     # your personal chat id
+```
+
+Without them the bot still runs — alerts just print to the console (`[telegram:disabled]`).
 
 ## Run — paper (zero risk, do this first)
 

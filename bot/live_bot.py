@@ -18,6 +18,7 @@ import pandas as pd
 
 from strategy import StrategyConfig, add_indicators, build_order, ShadowTracker
 from broker import PaperBroker, MT5Broker
+import notify
 
 
 @dc.dataclass
@@ -39,6 +40,7 @@ def run(broker, scfg: StrategyConfig, fcfg: FTMOConfig, live: bool):
     halted_all = False
     shadow = ShadowTracker(scfg, start_equity=fcfg.initial_balance)
     last_shadow_time = None
+    ks_state = True   # kill-switch ALERT state (True = healthy). Alert-only, never blocks.
 
     while True:
         bars = broker.recent_bars(warmup)
@@ -51,10 +53,27 @@ def run(broker, scfg: StrategyConfig, fcfg: FTMOConfig, live: bool):
         acct = broker.account()
         eq = acct["equity"]
 
-        # update the shadow book once per new closed bar (drives the kill-switch)
+        # update the shadow book once per new closed bar (drives the kill-switch ALERT)
         if last_shadow_time != row["time"]:
+            n_before = len(shadow.equity_history)
             shadow.update(row)
             last_shadow_time = row["time"]
+            # kill-switch is ALERT-ONLY: notify on transition (with hysteresis), never pause.
+            # only re-evaluate when a shadow trade actually closed (equity moved).
+            healthy = shadow.health(ks_state) if len(shadow.equity_history) != n_before else ks_state
+            if healthy != ks_state:
+                ks_state = healthy
+                if not healthy:
+                    odd = (eq - fcfg.initial_balance) / fcfg.initial_balance * 100
+                    msg = (f"⚠️ *Kill-switch ALERT* — strategy equity dropped below its "
+                           f"{scfg.killswitch_ma}-trade average.\n"
+                           f"Account equity: ${eq:,.0f} | overall {odd:+.1f}%\n"
+                           f"Bot is STILL trading. Review and decide whether to stop it.")
+                else:
+                    msg = (f"✅ *Kill-switch recovered* — strategy equity back above its "
+                           f"{scfg.killswitch_ma}-trade average. Account ${eq:,.0f}.")
+                notify.send(msg)
+                log(f"kill-switch alert: {'DEGRADED' if not healthy else 'RECOVERED'}")
 
         # new trading day bookkeeping
         ts = pd.Timestamp(row["time"])
@@ -69,16 +88,21 @@ def run(broker, scfg: StrategyConfig, fcfg: FTMOConfig, live: bool):
                 broker.close_position("overall-guard")
             if not halted_all:
                 log(f"OVERALL GUARD hit ({overall_dd*100:.1f}%). Bot halted. No more trades.")
+                notify.send(f"🛑 *FTMO OVERALL GUARD* hit ({overall_dd*100:.1f}%). "
+                            f"Bot halted to protect the account. Equity ${eq:,.0f}.")
             halted_all = True
         elif daily_dd <= -fcfg.daily_loss_stop and not halted_day:
             if broker.position():
                 broker.close_position("daily-guard")
             halted_day = True
             log(f"DAILY GUARD hit ({daily_dd*100:.1f}%). No new trades today.")
+            notify.send(f"🟠 *FTMO DAILY GUARD* hit ({daily_dd*100:.1f}%). "
+                        f"No new trades today. Equity ${eq:,.0f}.")
 
         # --- entries ---
-        can_trade = (not halted_all and not halted_day and broker.position() is None
-                     and shadow.allowed())
+        # NOTE: kill-switch is alert-only and intentionally NOT in this condition.
+        # Only the FTMO guards (account-protective) can stop trading automatically.
+        can_trade = (not halted_all and not halted_day and broker.position() is None)
         if can_trade:
             order = build_order(row, scfg)
             if order:
